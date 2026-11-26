@@ -1,0 +1,10 @@
+#!/bin/sh
+# MelonPi M21: LAN DHCP pool stays 100-200 (100 + 101 addresses)
+
+uci -q batch <<-EOF
+	set dhcp.lan.start='100'
+	set dhcp.lan.limit='101'
+	commit dhcp
+EOF
+
+exit 0
