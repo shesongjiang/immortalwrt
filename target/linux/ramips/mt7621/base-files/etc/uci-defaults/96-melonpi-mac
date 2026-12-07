@@ -1,0 +1,105 @@
+#!/bin/sh
+# MelonPi M21: keep LAN/WAN MAC addresses stable across reboots and upgrades.
+#
+# 1) Prefer the MACs programmed in the factory partition (0xe000 LAN, 0xe006 WAN).
+# 2) If either is missing/invalid, derive a deterministic locally-administered
+#    MAC pair from the SPI NOR unique ID (0x4B).  The SPI NOR UID is a hardware
+#    unique ID and survives reboots and sysupgrade.
+# 3) Only if the UID is unreadable, fall back to a random seed persisted in
+#    /etc (survives normal reboots and keep-config sysupgrade).
+
+log() { logger -t melonpi-mac "$*"; echo "melonpi-mac: $*"; }
+
+mtd=$(awk -F: '/"factory"/ {print $1; exit}' /proc/mtd)
+if [ -z "$mtd" ]; then
+	log "factory partition not found, skip"
+	exit 0
+fi
+
+read_mac() {
+	dd if="/dev/$mtd" bs=1 skip="$1" count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"'
+}
+
+valid_mac() {
+	[ ${#1} -eq 12 ] || return 1
+	case "$1" in
+		000000000000|ffffffffffff) return 1 ;;
+	esac
+	first=$(echo "$1" | cut -c1-2)
+	# reject multicast/broadcast (bit 0 of the first octet)
+	[ $((0x$first & 1)) -eq 0 ] || return 1
+	return 0
+}
+
+lan_factory=$(read_mac $((0xe000)))
+wan_factory=$(read_mac $((0xe006)))
+
+if valid_mac "$lan_factory" && valid_mac "$wan_factory" && [ "$lan_factory" != "$wan_factory" ]; then
+	log "factory MACs valid: lan=$lan_factory wan=$wan_factory"
+	exit 0
+fi
+
+uid=$(cat /sys/bus/spi/devices/spi*/spi-nor/uid 2>/dev/null | head -n1 | sed 's/[^0-9a-fA-F]//g')
+case "$uid" in
+	""|0000000000000000|ffffffffffffffff)
+		seedfile=/etc/melonpi-mac-seed
+		if [ -s "$seedfile" ]; then
+			uid=$(cat "$seedfile")
+			log "SPI UID unavailable, reusing seed $uid"
+		else
+			uid=$(dd if=/dev/urandom bs=8 count=1 2>/dev/null | hexdump -v -e '8/1 "%02x"')
+			echo "$uid" > "$seedfile"
+			log "SPI UID unavailable, generated seed $uid"
+		fi
+		;;
+	*)
+		log "SPI NOR UID: $uid"
+		;;
+esac
+
+derive() {
+	h=$(printf '%s-%s' "$uid" "$1" | sha256sum | cut -c1-12)
+	b0=$(echo "$h" | cut -c1-2)
+	b1=$(echo "$h" | cut -c3-4)
+	b2=$(echo "$h" | cut -c5-6)
+	b3=$(echo "$h" | cut -c7-8)
+	b4=$(echo "$h" | cut -c9-10)
+	b5=$(echo "$h" | cut -c11-12)
+	# locally administered + unicast
+	b0n=$(( (0x$b0 & 0xfc) | 0x02 ))
+	printf '%02x:%s:%s:%s:%s:%s' "$b0n" "$b1" "$b2" "$b3" "$b4" "$b5"
+}
+
+lan_mac=$(derive lan)
+wan_mac=$(derive wan)
+[ "$lan_mac" != "$wan_mac" ] || wan_mac=$(derive wan2)
+
+log "derived MACs: lan=$lan_mac wan=$wan_mac"
+
+find_dev() {
+	for s in $(uci show network | sed -n 's/^network\.\([^.]*\)=device$/\1/p'); do
+		if [ "$(uci -q get network.$s.name)" = "$1" ]; then
+			echo "$s"
+			return
+		fi
+	done
+}
+
+set_dev_mac() {
+	s=$(find_dev "$1")
+	if [ -z "$s" ]; then
+		s=$(uci add network device)
+		uci set network.$s.name="$1"
+	fi
+	uci set network.$s.macaddr="$2"
+}
+
+set_dev_mac lan "$lan_mac"
+set_dev_mac br-lan "$lan_mac"
+set_dev_mac wan "$wan_mac"
+uci -q set network.lan.macaddr="$lan_mac"
+uci -q set network.wan.macaddr="$wan_mac"
+uci commit network
+
+log "network MAC config committed"
+exit 0

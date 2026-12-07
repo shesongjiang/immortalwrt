@@ -1,0 +1,102 @@
+diff -ruN a/drivers/mtd/spi-nor/core.c b/drivers/mtd/spi-nor/core.c
+--- a/drivers/mtd/spi-nor/core.c	2026-12-08 01:27:29.034174700 +0800
++++ b/drivers/mtd/spi-nor/core.c	2026-12-08 03:06:27.709780000 +0800
+@@ -162,6 +162,35 @@
+ 	return spi_mem_exec_op(nor->spimem, op);
+ }
+ 
++/**
++ * spi_nor_read_unique_id() - read the flash unique ID (0x4B)
++ * @nor: pointer to 'struct spi_nor'
++ * @id: output buffer
++ * @len: number of UID bytes to read
++ *
++ * Return: 0 on success, -error otherwise.
++ */
++int spi_nor_read_unique_id(struct spi_nor *nor, u8 *id, size_t len)
++{
++	struct spi_mem_op op = SPI_MEM_OP(SPI_MEM_OP_CMD(SPINOR_OP_RDUID, 1),
++					  SPI_MEM_OP_NO_ADDR,
++					  SPI_MEM_OP_DUMMY(4, 1),
++					  SPI_MEM_OP_DATA_IN(len, id, 1));
++	int ret;
++
++	if (!nor->spimem)
++		return -EOPNOTSUPP;
++
++	ret = spi_nor_prep_and_lock(nor);
++	if (ret)
++		return ret;
++
++	ret = spi_nor_spimem_exec_op(nor, &op);
++	spi_nor_unlock_and_unprep(nor);
++
++	return ret;
++}
++
+ int spi_nor_controller_ops_read_reg(struct spi_nor *nor, u8 opcode,
+ 				    u8 *buf, size_t len)
+ {
+diff -ruN a/drivers/mtd/spi-nor/core.h b/drivers/mtd/spi-nor/core.h
+--- a/drivers/mtd/spi-nor/core.h	2026-12-08 01:27:29.087822700 +0800
++++ b/drivers/mtd/spi-nor/core.h	2026-12-08 01:27:29.222158400 +0800
+@@ -10,6 +10,9 @@
+ #include "sfdp.h"
+ 
+ #define SPI_NOR_MAX_ID_LEN	6
++
++/* 0x4B: Read Unique ID (4 dummy bytes, 8-byte UID on W25Q128) */
++#define SPINOR_OP_RDUID		0x4b
+ /*
+  * 256 bytes is a sane default for most older flashes. Newer flashes will
+  * have the page size defined within their SFDP tables.
+@@ -620,6 +623,7 @@
+ int spi_nor_set_4byte_addr_mode(struct spi_nor *nor, bool enable);
+ int spi_nor_wait_till_ready(struct spi_nor *nor);
+ int spi_nor_global_block_unlock(struct spi_nor *nor);
++int spi_nor_read_unique_id(struct spi_nor *nor, u8 *id, size_t len);
+ int spi_nor_prep_and_lock(struct spi_nor *nor);
+ void spi_nor_unlock_and_unprep(struct spi_nor *nor);
+ int spi_nor_sr1_bit6_quad_enable(struct spi_nor *nor);
+diff -ruN a/drivers/mtd/spi-nor/sysfs.c b/drivers/mtd/spi-nor/sysfs.c
+--- a/drivers/mtd/spi-nor/sysfs.c	2026-12-08 01:27:29.133097600 +0800
++++ b/drivers/mtd/spi-nor/sysfs.c	2026-12-08 03:05:26.104009700 +0800
+@@ -42,10 +42,38 @@
+ }
+ static DEVICE_ATTR_RO(jedec_id);
+ 
++static ssize_t uid_show(struct device *dev, struct device_attribute *attr,
++			char *buf)
++{
++	struct spi_device *spi = to_spi_device(dev);
++	struct spi_mem *spimem = spi_get_drvdata(spi);
++	struct spi_nor *nor = spi_mem_get_drvdata(spimem);
++	u8 *uid;
++	int ret;
++
++	/* SPI MEM requires a DMA-able buffer, so do not use one on the stack. */
++	uid = kmalloc(8, GFP_KERNEL);
++	if (!uid)
++		return -ENOMEM;
++
++	ret = spi_nor_read_unique_id(nor, uid, 8);
++	if (ret) {
++		kfree(uid);
++		return ret;
++	}
++
++	ret = sysfs_emit(buf, "%*phN\n", 8, uid);
++	kfree(uid);
++	return ret;
++}
++static DEVICE_ATTR_RO(uid);
++
++
+ static struct attribute *spi_nor_sysfs_entries[] = {
+ 	&dev_attr_manufacturer.attr,
+ 	&dev_attr_partname.attr,
+ 	&dev_attr_jedec_id.attr,
++	&dev_attr_uid.attr,
+ 	NULL
+ };
+ 
