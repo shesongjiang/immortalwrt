@@ -49,6 +49,8 @@ cd immortalwrt
 cp melonpi-m21.feeds.conf feeds.conf
 ./scripts/feeds update -a
 # QModem 固定到与发布镜像一致的 commit（可选但推荐）
+# 注意：scripts/feeds update 是浅克隆，需先补全历史
+git -C feeds/qmodem fetch --unshallow
 git -C feeds/qmodem checkout --detach d28f330ee40ab5cc866e491e925a2e9e230c001a
 ./scripts/feeds install -a
 
@@ -60,6 +62,9 @@ make defconfig
 make -j"$(nproc)"
 ```
 
+已验证：按上述步骤干净 clone 后，`make defconfig` 成功，且保留
+`DEVICE_melonpi-m21`、`luci-theme-cpe`、`luci-app-cpe-panel`、`luci-app-qmodem-next`
+与 vfat/exfat/ext4 内核模块；27 个板级/面板关键文件与发布所用工作树逐文件一致。
 产物：`bin/targets/ramips/mt7621/*melonpi-m21*squashfs-sysupgrade.bin`（上限 16064 KiB）。
 
 > 说明：`.config` 属于构建产物，**不纳入版本库**；仓库只提供 `melonpi-m21.defconfig`。
