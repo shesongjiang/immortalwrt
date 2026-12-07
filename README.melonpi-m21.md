@@ -22,6 +22,7 @@ CPE 面板/主题。**clone 本分支后无需打任何补丁即可编译。**
 - `ramips: melonpi-m21: use 1-bit SD bus with card-detect polling`
 - `ramips: melonpi-m21: default LAN 192.168.66.1 and generic automount`
 - `luci-app-cpe-panel: show mounted state with mount point in storage row`
+- `ramips: melonpi-m21: fix TF card hardware CD detection`
 - `melonpi-m21: add defconfig and board build notes`
 
 ## 硬件要点
@@ -32,7 +33,7 @@ CPE 面板/主题。**clone 本分支后无需打任何补丁即可编译。**
 | 内存 | 256 MiB DDR3 |
 | Flash | 16 MiB SPI NOR（firmware 分区 16064 KiB） |
 | 有线 | 1× WAN（gmac1）+ 1× LAN（MT7530 port 1） |
-| 存储 | USB 3.0（xhci）+ microSD（sdhci，1-bit 总线 + `mediatek,cd-poll`，50 MHz high-speed） |
+| 存储 | USB 3.0（xhci）+ microSD（sdhci，1-bit 总线；CD 接 MT7621 G3/ND_CLE，SD 模式下为该 pad 的原生 SD_CD，50 MHz high-speed） |
 | 无线 / PCIe | 无（DTS 删除 pcie 控制器与 PHY） |
 | 串口 | UART0，`console=ttyS0,115200` |
 | 默认 LAN | `192.168.66.1/24`，DHCP 池 `192.168.66.100–200` |
